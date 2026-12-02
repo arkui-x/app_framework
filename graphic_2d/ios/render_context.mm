@@ -19,10 +19,12 @@
 
 #include <MacTypes.h>
 #include <__config>
+#include <atomic>
 #include <sstream>
 #include <chrono>
 #include <UIKit/UIKit.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include "OpenGLES/EAGL.h"
 #include "OpenGLES/ES2/gl.h"
 #include "OpenGLES/ES2/glext.h"
@@ -209,7 +211,26 @@ bool RenderContextGL::SwapBuffers(EGLSurface surface) const
     glDiscardFramebufferEXT(GL_FRAMEBUFFER, sizeof(discards) / sizeof(GLenum), discards);
     glBindRenderbuffer(GL_RENDERBUFFER, colorbuffer_);
     [[EAGLContext currentContext] presentRenderbuffer:GL_RENDERBUFFER];
-    [CATransaction flush];
+    // NO [CATransaction flush] on the render thread: presentRenderbuffer displays
+    // asynchronously and does not ride a CA transaction, while a background flush runs
+    // CA's global layout pass on this thread — off-main Auto Layout for UIKit windows
+    // (the keyboard's UITextEffectsWindow during third-party voice input) aborts the
+    // app with NSInternalInconsistencyException. Main-thread CA state is committed by
+    // the main runloop. See the matching note in rs_surface_swap_chain.mm Present().
+    static std::atomic<bool> glSwapBuffersLogged { false };
+    if (!glSwapBuffersLogged.exchange(true, std::memory_order_relaxed)) {
+        ROSEN_LOGI("RenderContextGL::SwapBuffers: off-main presentRenderbuffer, no CATransaction flush");
+    }
+    // Same coalesced main-thread CA commit as the Vulkan path: an explicit per-frame
+    // commit is what returns drawables/IOSurfaces to CA's recycling (device-verified),
+    // and it must happen on the main thread — see rs_surface_swap_chain.mm Present().
+    static std::atomic<bool> mainFlushQueued { false };
+    if (!mainFlushQueued.exchange(true, std::memory_order_relaxed)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [CATransaction flush];
+            mainFlushQueued.store(false, std::memory_order_relaxed);
+        });
+    }
     return true;
 }
 
