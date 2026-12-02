@@ -226,6 +226,11 @@ bool RenderContextGL::SwapBuffers(EGLSurface surface) const
     // and it must happen on the main thread — see rs_surface_swap_chain.mm Present().
     static std::atomic<bool> mainFlushQueued { false };
     if (!mainFlushQueued.exchange(true, std::memory_order_relaxed)) {
+        // Fingerprint anchor (ca-flush-v3), same purpose as the Vulkan path one.
+        static std::atomic<bool> mainFlushLogged { false };
+        if (!mainFlushLogged.exchange(true, std::memory_order_relaxed)) {
+            ROSEN_LOGI("RenderContextGL::SwapBuffers: coalesced main-thread CATransaction flush armed (ca-flush-v3)");
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             [CATransaction flush];
             mainFlushQueued.store(false, std::memory_order_relaxed);
