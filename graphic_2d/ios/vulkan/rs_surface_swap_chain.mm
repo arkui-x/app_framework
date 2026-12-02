@@ -675,6 +675,13 @@ VkResult RSSurfaceSwapChain::Present(VkQueue queue, uint32_t imageIndex, VkSemap
         // frame even with multiple surfaces at full frame rate.
         static std::atomic<bool> mainFlushQueued { false };
         if (presentResult == VK_SUCCESS && !mainFlushQueued.exchange(true, std::memory_order_relaxed)) {
+            // Fingerprint anchor (ca-flush-v3): searchable in the SDK binary (strings) and
+            // at runtime (syslog) to confirm this build carries the main-thread CA commit
+            // fix, distinguishing it from the earlier v2 builds without the anchor.
+            static std::atomic<bool> mainFlushLogged { false };
+            if (!mainFlushLogged.exchange(true, std::memory_order_relaxed)) {
+                ROSEN_LOGI("RSSurfaceSwapChain::Present: coalesced main-thread CATransaction flush armed (ca-flush-v3)");
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 [CATransaction flush];
                 mainFlushQueued.store(false, std::memory_order_relaxed);
