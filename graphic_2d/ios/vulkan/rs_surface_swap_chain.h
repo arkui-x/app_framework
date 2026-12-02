@@ -53,9 +53,6 @@ public:
     VkSemaphore GetRenderFinishedSemaphore(size_t frameIndex) const;
     void SetPendingSize(int32_t width, int32_t height);
     void GetPendingSize(int32_t* width, int32_t* height) const;
-    // True while at least one present dispatched to the main queue timed out and its queued block
-    // has not run yet: the acquired drawable of that frame has not returned to the pool.
-    bool HasPendingPresentsOnMain() const { return pendingPresentsOnMain_->load(std::memory_order_acquire) > 0; }
 
 private:
     VkSurfaceFormatKHR ChooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
@@ -84,25 +81,17 @@ private:
     bool syncObjectsCreated_ = false;
     std::atomic<bool> needRecreateSwapchain_{false};
     std::atomic<bool> isRecreatingSwapchain_{false};
-    // Presents whose main-queue dispatch timed out and whose queued block has not run yet.
-    // While > 0 the drawable pool is starved: acquiring more images only times out, and that
-    // timeout must NOT be misread as a broken swapchain (a recreate would destroy a healthy
-    // swapchain while main is busy and wedge the unbounded vkDeviceWaitIdle in Recreate).
-    // shared_ptr for the same reason as mainDispatchGeneration_: the queued block's done-
-    // callback decrements it and may run after this object is destroyed (busy main thread at
-    // teardown) — the callback must hold only shared state, never `this`.
-    std::shared_ptr<std::atomic<int32_t>> pendingPresentsOnMain_ =
-        std::make_shared<std::atomic<int32_t>>(0);
     std::atomic<uint64_t> swapchainGeneration_{0};  // Incremented on each swapchain create/destroy.
     // Per-swapchain generation for discarding stale main-queue tasks (after a dispatch timeout or
     // during teardown). shared_ptr so blocks already queued on the main queue can outlive this
     // object: they read the counter through the shared state instead of touching freed members.
     // Two independent counters: layer mutations/swapchain create use mainDispatchGeneration_
     // (bumped on their timeout AND in Cleanup), presents use presentDispatchGeneration_ (bumped
-    // ONLY in Cleanup) — a layer-mutation timeout must not discard a still-queued present: its
-    // drawable is already acquired and would never return to the pool, forcing a pointless
-    // recreate of a healthy swapchain. Presents are self-guarded by the swapchain generation
-    // check inside their block.
+    // ONLY in Cleanup) so a layer-mutation timeout cannot discard a still-queued present.
+    // Off-main presents run inline on the render thread and never enter the dispatch machinery;
+    // the present dispatch path only serves the rare Present() call that already runs on the
+    // main thread — and that executes inline as well. Present blocks are self-guarded by the
+    // swapchain generation check inside them.
     std::shared_ptr<std::atomic<uint64_t>> mainDispatchGeneration_;
     std::shared_ptr<std::atomic<uint64_t>> presentDispatchGeneration_ =
         std::make_shared<std::atomic<uint64_t>>(0);

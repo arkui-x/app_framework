@@ -217,18 +217,6 @@ bool RSSurfaceIOSVulkan::RecreateSwapchainIfNeeded(int32_t width, int32_t height
         return true;
     }
 
-    if (swapChain_.HasPendingPresentsOnMain()) {
-        // Recreate starts with an unbounded vkDeviceWaitIdle and destroys the old swapchain while
-        // a queued present may still reference it. Defer until the main queue drained it.
-        static std::atomic<uint32_t> deferRecreateLogCount { 0 };
-        uint32_t deferCount = deferRecreateLogCount.fetch_add(1, std::memory_order_relaxed);
-        if (deferCount < 5 || deferCount % 100 == 0) {
-            ROSEN_LOGW("RecreateSwapchainIfNeeded: deferring recreate, presents still queued on main"
-                " (%{public}u deferred)", deferCount + 1);
-        }
-        return false;
-    }
-
     if (swapChain_.IsRecreating()) {
         ROSEN_LOGI("RequestFrame: Swapchain is being recreated, waiting...");
         return false;
@@ -285,13 +273,6 @@ uint32_t RSSurfaceIOSVulkan::AcquireSwapchainImage()
         }
     }
     if (result == VK_TIMEOUT) {
-        if (swapChain_.HasPendingPresentsOnMain()) {
-            // Drawable pool starved by our own presents stuck on the busy main queue — not a
-            // broken swapchain. Recreating would destroy a healthy swapchain and wedge the
-            // unbounded vkDeviceWaitIdle in Recreate. Just drop this frame.
-            ROSEN_LOGW("RequestFrame AcquireNextImage timed out while presents are queued on main, defer recreate");
-            return UINT32_MAX;
-        }
         ROSEN_LOGW("RequestFrame AcquireNextImage timed out, will recreate next frame");
         swapChain_.SetNeedRecreate(true);
         return UINT32_MAX;
@@ -348,21 +329,6 @@ std::unique_ptr<RSSurfaceFrame> RSSurfaceIOSVulkan::RequestFrame(
     // No background gate here: backgrounding is rare, the rare rejected frame is absorbed
     // by the MoltenVK-side recovery (Resumed VkDevice + skipped present signalAndUntrack),
     // and a per-frame applicationState poll in the hot path costs more than it saves.
-    if (swapChain_.HasPendingPresentsOnMain()) {
-        // A previous present is still queued on the busy main queue, so its drawable has not
-        // returned to the pool. Acquiring now only starves the pool, and the resulting acquire
-        // timeout would be misread as a broken swapchain and trigger a destructive recreate
-        // whose unbounded vkDeviceWaitIdle wedges the render thread against the stalled main
-        // thread (GPU command-buffer timeout -> VK_ERROR_DEVICE_LOST). Drop the frame instead;
-        // rendering resumes as soon as the main queue drains the queued present.
-        static std::atomic<uint32_t> presentPendingSkipCount { 0 };
-        uint32_t skipCount = presentPendingSkipCount.fetch_add(1, std::memory_order_relaxed);
-        if (skipCount < 5 || skipCount % 100 == 0) {
-            ROSEN_LOGW("RequestFrame: previous present still queued on main, drop frame (%{public}u skipped)",
-                skipCount + 1);
-        }
-        return nullptr;
-    }
     if (width != currentWidth_ || height != currentHeight_) {
         swapChain_.SetLayerDrawableSizeOnMain(width, height);
         swapChain_.SetNeedRecreate(true);
