@@ -470,6 +470,27 @@ std::string WebResourceResponseImpl::GetMimeType() const
     return obj->GetMimeType(object_);
 }
 
+int32_t FileSelectorEvent::GetAdaptToHandedness() const
+{
+    return adaptToHandedness_;
+}
+
+void FileSelectorEvent::SetWebOffset(float webOffsetX, float webOffsetY)
+{
+    webOffsetX_ = webOffsetX;
+    webOffsetY_ = webOffsetY;
+}
+
+float FileSelectorEvent::GetWebOffsetX() const
+{
+    return webOffsetX_;
+}
+
+float FileSelectorEvent::GetWebOffsetY() const
+{
+    return webOffsetY_;
+}
+
 std::string WebResourceResponseImpl::GetReason() const
 {
     auto obj = WebObjectEventManager::GetInstance().GetResourceResponseObject();
