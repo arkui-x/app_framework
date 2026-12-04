@@ -2207,6 +2207,11 @@ void WebPattern::OnOverScrollModeUpdate(int mode)
     }
 }
 
+void WebPattern::OnAdaptToHandednessUpdate(const int32_t& value)
+{
+   // cross platform is not support now;
+}
+
 void WebPattern::OnBlurOnKeyboardHideModeUpdate(int mode)
 {
    // cross platform is not support now;

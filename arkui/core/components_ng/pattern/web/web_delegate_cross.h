@@ -269,6 +269,11 @@ public:
         return false;
     }
 
+    std::shared_ptr<WebFocusedElementRect> GetFocusedElementRect() override
+    {
+        return nullptr;
+    }
+    
 private:
     std::string title_;
     int mode_;
