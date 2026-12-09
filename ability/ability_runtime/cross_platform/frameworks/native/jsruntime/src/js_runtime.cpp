@@ -191,7 +191,8 @@ public:
         panda::JSNApi::SetModuleName(vm_, moduleName_);
         
         NativeEngine* engine = reinterpret_cast<NativeEngine*>(env_);
-        bool result = engine->RunScriptBuffer(path.c_str(), buffer, false, needUpdate) != nullptr;
+        auto sharedBuffer = std::make_shared<std::vector<uint8_t>>(std::move(buffer));
+        bool result = reinterpret_cast<ArkNativeEngine*>(engine)->RunScriptBufferWithOwner(path.c_str(), sharedBuffer, false, needUpdate) != nullptr;
         env_ = reinterpret_cast<napi_env>(engine);
         
         if (!result) {
