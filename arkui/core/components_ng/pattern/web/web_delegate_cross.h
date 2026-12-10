@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_ACE_FRAMEWORKS_WEB_PATTERN_WEB_DELEGATE_CROSS_H
 #define FOUNDATION_ACE_FRAMEWORKS_WEB_PATTERN_WEB_DELEGATE_CROSS_H
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 
@@ -745,6 +746,7 @@ private:
     void RegisterWebObjectEvent();
     void OnErrorReceive(void* object);
     void OnScroll(void* object);
+    void OnScrollGeometry(void* object);
     void OnScrollWillStart(void* object);
     void OnScrollStart(void* object);
     void OnScrollEnd(void* object);
@@ -772,6 +774,10 @@ private:
 
     WeakPtr<NG::WebPattern> webPattern_;
     WeakPtr<PipelineBase> context_;
+    // Counts the geometry reports that were applied directly, see OnScrollGeometry. A scroll report or a posted
+    // geometry report that was received before such a report carries older geometry, even when its task runs
+    // afterwards.
+    std::atomic<int32_t> scrollGeometryGeneration_ { 0 };
 
     State state_ { State::WAITINGFORSIZE };
 
