@@ -90,7 +90,7 @@ std::shared_ptr<AbilityStage> JsAbilityStage::Create(
     auto& jsRuntime = static_cast<JsRuntime&>(*runtime);
     std::unique_ptr<NativeReference> moduleObj;
     bool esmodule = hapModuleInfo.compileMode == AppExecFwk::CompileMode::ES_MODULE;
-    auto buffer = StageAssetManager::GetInstance()->GetModuleBuffer(hapModuleInfo.moduleName,
+    auto buffer = StageAssetManager::GetInstance()->GetSharedModuleBuffer(hapModuleInfo.moduleName,
         modulePath, esmodule);
     if (!esmodule || !hapModuleInfo.srcEntrance.empty()) {
         if (esmodule) {
@@ -104,7 +104,7 @@ std::shared_ptr<AbilityStage> JsAbilityStage::Create(
         moduleName.append("::").append("AbilityStage");
         HILOG_INFO("moduleName: %{public}s", moduleName.c_str());
 
-        moduleObj = jsRuntime.LoadModule(moduleName, modulePath, buffer,
+        moduleObj = jsRuntime.LoadModuleWithOwner(moduleName, modulePath, buffer,
             hapModuleInfo.srcEntrance, esmodule);
     }
     return std::make_shared<JsAbilityStage>(jsRuntime, std::move(moduleObj));

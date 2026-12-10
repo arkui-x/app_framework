@@ -65,6 +65,19 @@ std::vector<uint8_t> StageAssetManager::GetModuleAbilityBuffer(
     return StageAssetProvider::GetInstance()->GetModuleAbilityBuffer(moduleName, abilityName, modulePath, esmodule);
 }
 
+std::shared_ptr<std::vector<uint8_t>> StageAssetManager::GetSharedModuleBuffer(
+    const std::string& moduleName, std::string& modulePath, bool esmodule)
+{
+    return StageAssetProvider::GetInstance()->GetSharedModuleBuffer(moduleName, modulePath, esmodule);
+}
+
+std::shared_ptr<std::vector<uint8_t>> StageAssetManager::GetSharedModuleAbilityBuffer(
+    const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule)
+{
+    return StageAssetProvider::GetInstance()->GetSharedModuleAbilityBuffer(
+        moduleName, abilityName, modulePath, esmodule);
+}
+
 std::string StageAssetManager::GetBundleCodeDir() const
 {
     return StageAssetProvider::GetInstance()->GetBundleCodeDir();
