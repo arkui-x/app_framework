@@ -68,6 +68,7 @@ public:
     std::unique_ptr<NativeReference> LoadModule(
         const std::string& moduleName, const std::string& modulePath, std::vector<uint8_t>& buffer,
         const std::string& srcEntrance, bool esmodule);
+    // The runtime may retain this buffer. Its bytes and storage must stay unchanged after publication.
     std::unique_ptr<NativeReference> LoadModuleWithOwner(
         const std::string& moduleName, const std::string& modulePath,
         const std::shared_ptr<std::vector<uint8_t>>& buffer, const std::string& srcEntrance, bool esmodule);
@@ -100,9 +101,8 @@ protected:
 
     napi_value LoadJsBundle(const std::string& path, std::vector<uint8_t>& buffer);
     virtual napi_value LoadJsModule(const std::string& path, std::vector<uint8_t>& buffer, bool needUpdate) = 0;
-    // Non-virtual: the old virtual interface and its vtable stay unchanged. Ark uses the owner directly.
-    napi_value LoadJsModuleWithOwner(const std::string& path,
-        const std::shared_ptr<std::vector<uint8_t>>& buffer, bool needUpdate);
+    napi_value LoadJsModuleInternal(const std::string& path, std::vector<uint8_t>& buffer,
+        const std::shared_ptr<std::vector<uint8_t>>& owner, bool needUpdate);
 
     std::unique_ptr<NativeReference> LoadModuleInternal(const std::string& moduleName,
         const std::string& modulePath, std::vector<uint8_t>& buffer,
