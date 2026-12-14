@@ -68,10 +68,6 @@ public:
     std::unique_ptr<NativeReference> LoadModule(
         const std::string& moduleName, const std::string& modulePath, std::vector<uint8_t>& buffer,
         const std::string& srcEntrance, bool esmodule);
-    // The runtime may retain this buffer. Its bytes and storage must stay unchanged after publication.
-    std::unique_ptr<NativeReference> LoadModuleWithOwner(
-        const std::string& moduleName, const std::string& modulePath,
-        const std::shared_ptr<std::vector<uint8_t>>& buffer, const std::string& srcEntrance, bool esmodule);
     std::unique_ptr<NativeReference> LoadSystemModule(
         const std::string& moduleName, napi_value* const* argv = nullptr, size_t argc = 0);
     void PostTask(const std::function<void()>& task, const std::string& name, int64_t delayTime);
@@ -101,12 +97,6 @@ protected:
 
     napi_value LoadJsBundle(const std::string& path, std::vector<uint8_t>& buffer);
     virtual napi_value LoadJsModule(const std::string& path, std::vector<uint8_t>& buffer, bool needUpdate) = 0;
-    napi_value LoadJsModuleInternal(const std::string& path, std::vector<uint8_t>& buffer,
-        const std::shared_ptr<std::vector<uint8_t>>& owner, bool needUpdate);
-
-    std::unique_ptr<NativeReference> LoadModuleInternal(const std::string& moduleName,
-        const std::string& modulePath, std::vector<uint8_t>& buffer,
-        const std::shared_ptr<std::vector<uint8_t>>& owner, const std::string& srcEntrance, bool esmodule);
 
     bool isArkEngine_ = false;
     bool preloaded_ = false;

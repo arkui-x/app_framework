@@ -183,7 +183,36 @@ public:
 
     napi_value LoadJsModule(const std::string& path, std::vector<uint8_t>& buffer, bool needUpdate) override
     {
-        return LoadJsModuleInternal(path, buffer, nullptr, needUpdate);
+        std::string assetPath = BUNDLE_INSTALL_PATH + moduleName_ + MERGE_ABC_PATH;
+        HILOG_INFO("LoadJsModule path %{public}s", path.c_str());
+        HILOG_INFO("LoadJsModule assetPath %{public}s", assetPath.c_str());
+        HILOG_INFO("LoadJsModule moduleName_ %{public}s", moduleName_.c_str());
+        panda::JSNApi::SetAssetPath(vm_, assetPath);
+        panda::JSNApi::SetModuleName(vm_, moduleName_);
+
+        NativeEngine* engine = reinterpret_cast<NativeEngine*>(env_);
+        bool result = engine->RunScriptBuffer(path.c_str(), buffer, false, needUpdate) != nullptr;
+        env_ = reinterpret_cast<napi_env>(engine);
+
+        if (!result) {
+            HILOG_ERROR("RunScriptBuffer failed path: %{public}s", path.c_str());
+            return nullptr;
+        }
+
+        if (!vm_) {
+            HILOG_ERROR("pointer is nullptr.");
+            return nullptr;
+        }
+        panda::Local<panda::ObjectRef> exportObj = panda::JSNApi::GetExportObject(vm_, path, "default");
+        if (exportObj->IsNull()) {
+            HILOG_ERROR("Get export object failed");
+            return nullptr;
+        }
+        if (!env_) {
+            HILOG_ERROR("pointer is nullptr.");
+            return nullptr;
+        }
+        return ArkNativeEngine::ArkValueToNapiValue(env_, exportObj);
     }
 
 private:
@@ -547,60 +576,8 @@ void JsRuntime::LoadAce()
 #endif
 }
 
-napi_value JsRuntime::LoadJsModuleInternal(const std::string& path, std::vector<uint8_t>& buffer,
-    const std::shared_ptr<std::vector<uint8_t>>& owner, bool needUpdate)
-{
-    if (vm_ == nullptr || env_ == nullptr) {
-        HILOG_ERROR("Cannot load a module without an initialized runtime");
-        return nullptr;
-    }
-    std::string assetPath = BUNDLE_INSTALL_PATH + moduleName_ + MERGE_ABC_PATH;
-    HILOG_INFO("LoadJsModule path %{public}s", path.c_str());
-    HILOG_INFO("LoadJsModule assetPath %{public}s", assetPath.c_str());
-    HILOG_INFO("LoadJsModule moduleName_ %{public}s", moduleName_.c_str());
-    panda::JSNApi::SetAssetPath(vm_, assetPath);
-    panda::JSNApi::SetModuleName(vm_, moduleName_);
-
-    NativeEngine* engine = reinterpret_cast<NativeEngine*>(env_);
-    // A caller lending a vector retains all of its bytes, including when execution fails.
-    napi_value result = owner == nullptr ? engine->RunScriptBuffer(path.c_str(), buffer, false, needUpdate)
-        : static_cast<ArkNativeEngine*>(engine)->RunScriptBufferWithOwner(path.c_str(), owner, false, needUpdate);
-    if (result == nullptr) {
-        HILOG_ERROR("RunScriptBuffer failed path: %{public}s", path.c_str());
-        return nullptr;
-    }
-    panda::Local<panda::ObjectRef> exportObj = panda::JSNApi::GetExportObject(vm_, path, "default");
-    if (exportObj->IsNull()) {
-        HILOG_ERROR("Get export object failed");
-        return nullptr;
-    }
-    if (!env_) {
-        HILOG_ERROR("pointer is nullptr.");
-        return nullptr;
-    }
-    return ArkNativeEngine::ArkValueToNapiValue(env_, exportObj);
-}
-
-std::unique_ptr<NativeReference> JsRuntime::LoadModule(const std::string& moduleName,
-    const std::string& modulePath, std::vector<uint8_t>& buffer, const std::string& srcEntrance, bool esmodule)
-{
-    return LoadModuleInternal(moduleName, modulePath, buffer, nullptr, srcEntrance, esmodule);
-}
-
-std::unique_ptr<NativeReference> JsRuntime::LoadModuleWithOwner(const std::string& moduleName,
-    const std::string& modulePath, const std::shared_ptr<std::vector<uint8_t>>& buffer,
-    const std::string& srcEntrance, bool esmodule)
-{
-    if (buffer == nullptr) {
-        HILOG_ERROR("LoadModule buffer is nullptr");
-        return nullptr;
-    }
-    return LoadModuleInternal(moduleName, modulePath, *buffer, buffer, srcEntrance, esmodule);
-}
-
-std::unique_ptr<NativeReference> JsRuntime::LoadModuleInternal(const std::string& moduleName,
-    const std::string& modulePath, std::vector<uint8_t>& buffer,
-    const std::shared_ptr<std::vector<uint8_t>>& owner, const std::string& srcEntrance, bool esmodule)
+std::unique_ptr<NativeReference> JsRuntime::LoadModule(const std::string& moduleName, const std::string& modulePath,
+    std::vector<uint8_t>& buffer, const std::string& srcEntrance, bool esmodule)
 {
     HILOG_INFO("JsRuntime::LoadModule(%{public}s, %{public}s", moduleName.c_str(), modulePath.c_str());
     HandleScope handleScope(*this);
@@ -613,6 +590,7 @@ std::unique_ptr<NativeReference> JsRuntime::LoadModuleInternal(const std::string
     }
 
     napi_value classValue = nullptr;
+
     bool isDynamicUpdate = IsNeedUpdate(moduleName_, modulePath);
     panda::JSNApi::SetBundleName(vm_, bundleName_);
     LoadSourceMapForModule(moduleName_, isDynamicUpdate);
@@ -630,8 +608,7 @@ std::unique_ptr<NativeReference> JsRuntime::LoadModuleInternal(const std::string
             fileName.append(".abc");
             std::regex pattern(std::string("\\.") + std::string("/"));
             fileName = std::regex_replace(fileName, pattern, "");
-            classValue = owner == nullptr || !isArkEngine_ ? LoadJsModule(fileName, buffer, isDynamicUpdate)
-                : LoadJsModuleInternal(fileName, buffer, owner, isDynamicUpdate);
+            classValue = LoadJsModule(fileName, buffer, isDynamicUpdate);
         } else {
             classValue = LoadJsBundle(modulePath, buffer);
         }

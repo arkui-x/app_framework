@@ -92,7 +92,7 @@ std::shared_ptr<AbilityStage> JsAbilityStage::Create(
     bool esmodule = hapModuleInfo.compileMode == AppExecFwk::CompileMode::ES_MODULE;
     auto buffer = StageAssetManager::GetInstance()->GetSharedModuleBuffer(hapModuleInfo.moduleName,
         modulePath, esmodule);
-    if (!esmodule || !hapModuleInfo.srcEntrance.empty()) {
+    if (buffer && (!esmodule || !hapModuleInfo.srcEntrance.empty())) {
         if (esmodule) {
             modulePath = hapModuleInfo.name;
             modulePath.append("/");
@@ -104,7 +104,8 @@ std::shared_ptr<AbilityStage> JsAbilityStage::Create(
         moduleName.append("::").append("AbilityStage");
         HILOG_INFO("moduleName: %{public}s", moduleName.c_str());
 
-        moduleObj = jsRuntime.LoadModuleWithOwner(moduleName, modulePath, buffer,
+        // LoadModule borrows the bytes only for this call. The provider can share them with the ability.
+        moduleObj = jsRuntime.LoadModule(moduleName, modulePath, *buffer,
             hapModuleInfo.srcEntrance, esmodule);
     }
     return std::make_shared<JsAbilityStage>(jsRuntime, std::move(moduleObj));
