@@ -79,7 +79,7 @@ void JsAbility::Init(const std::shared_ptr<AppExecFwk::AbilityInfo>& abilityInfo
     HILOG_INFO("moduleName: %{public}s abilityName: %{public}s", moduleName.c_str(), abilityInfo->name.c_str());
     std::string modulePath;
     bool esmodule = abilityInfo->compileMode == AppExecFwk::CompileMode::ES_MODULE;
-    auto abilityBuffer = StageAssetManager::GetInstance()->GetModuleAbilityBuffer(moduleName,
+    auto abilityBuffer = StageAssetManager::GetInstance()->GetSharedModuleAbilityBuffer(moduleName,
         abilityInfo->name, modulePath, esmodule);
     moduleName.append("::").append(abilityInfo->name);
     HILOG_INFO("modulePath: %{public}s ", modulePath.c_str());
@@ -94,9 +94,14 @@ void JsAbility::Init(const std::shared_ptr<AppExecFwk::AbilityInfo>& abilityInfo
         modulePath.erase(modulePath.rfind("."));
         modulePath.append(".abc");
     }
-    jsAbilityObj_ = jsRuntime_.LoadModule(moduleName, modulePath, abilityBuffer, 
-    abilityInfo->srcEntrance, abilityInfo->compileMode == AppExecFwk::CompileMode::ES_MODULE);
-        
+    if (!abilityBuffer) {
+        HILOG_ERROR("Module ability buffer is null");
+        return;
+    }
+    // Keep the provider's storage alive through the synchronous load. Do not move its contents.
+    jsAbilityObj_ = jsRuntime_.LoadModule(moduleName, modulePath, *abilityBuffer,
+        abilityInfo->srcEntrance, esmodule);
+
     if (jsAbilityObj_ == nullptr) {
         HILOG_ERROR("Failed to get Ability object");
         return;
