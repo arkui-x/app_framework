@@ -189,11 +189,11 @@ public:
         HILOG_INFO("LoadJsModule moduleName_ %{public}s", moduleName_.c_str());
         panda::JSNApi::SetAssetPath(vm_, assetPath);
         panda::JSNApi::SetModuleName(vm_, moduleName_);
-
+        
         NativeEngine* engine = reinterpret_cast<NativeEngine*>(env_);
         bool result = engine->RunScriptBuffer(path.c_str(), buffer, false, needUpdate) != nullptr;
         env_ = reinterpret_cast<napi_env>(engine);
-
+        
         if (!result) {
             HILOG_ERROR("RunScriptBuffer failed path: %{public}s", path.c_str());
             return nullptr;
