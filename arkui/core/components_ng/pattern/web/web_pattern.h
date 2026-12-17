@@ -106,6 +106,7 @@ public:
     using OnOpenAppLinkCallback = std::function<void(const std::shared_ptr<BaseEventInfo>&)>;
     using SetFaviconCallback = std::function<void(const std::shared_ptr<BaseEventInfo>&)>;
     using OnMediaCastEnterCallback = std::function<void()>;
+    using OnCloseMediaCastPickerCallback = std::function<void()>;
     using OnContextMenuUpdateCallback =
         std::function<void(WebContextMenuItemId menuItemId, const WebContextMenuOptions& options)>;
     using OnWebNativeMessageConnectCallback = std::function<void(const std::shared_ptr<BaseEventInfo>&)>;
@@ -588,6 +589,16 @@ public:
         return onMediaCastEnterCallback_;
     }
 
+    void SetOnCloseMediaCastPickerCallback(OnCloseMediaCastPickerCallback&& callback)
+    {
+        onCloseMediaCastPickerCallback_ = std::move(callback);
+    }
+
+    OnCloseMediaCastPickerCallback GetOnCloseMediaCastPickerCallback()
+    {
+        return onCloseMediaCastPickerCallback_;
+    }
+
     void SetOnContextMenuUpdateCallback(OnContextMenuUpdateCallback&& callback)
     {
         onContextMenuUpdateCallback_ = std::move(callback);
@@ -863,6 +874,7 @@ private:
     JsProxyCallback jsProxyCallback_ = nullptr;
     OnControllerAttachedCallback onControllerAttachedCallback_ = nullptr;
     OnMediaCastEnterCallback onMediaCastEnterCallback_ = nullptr;
+    OnCloseMediaCastPickerCallback onCloseMediaCastPickerCallback_ = nullptr;
     OnContextMenuUpdateCallback onContextMenuUpdateCallback_ = nullptr;
     PermissionClipboardCallback permissionClipboardCallback_ = nullptr;
     OnOpenAppLinkCallback onOpenAppLinkCallback_ = nullptr;
