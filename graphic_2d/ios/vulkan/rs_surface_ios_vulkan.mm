@@ -55,11 +55,12 @@ static constexpr uint64_t ACQUIRE_SWAPCHAIN_IMAGE_TIMEOUT_NS = 50 * 1000000ULL;
 // signalAndUntrack on the skipped present), so no per-frame gate is needed here.
 
 
-RSSurfaceIOSVulkan::RSSurfaceIOSVulkan(void* metalLayer)
+RSSurfaceIOSVulkan::RSSurfaceIOSVulkan(void* metalLayer, bool teardownFlush)
 {
     ROSEN_LOGI("RSSurfaceAndroidVulkan entry with %p", metalLayer);
     metalLayer_ = [static_cast<CAMetalLayer*>(metalLayer) retain];
     swapChain_.Initialize(metalLayer_);
+    swapChain_.SetTeardownFlushEnabled(teardownFlush);
 }
 
 RSSurfaceIOSVulkan::~RSSurfaceIOSVulkan()
