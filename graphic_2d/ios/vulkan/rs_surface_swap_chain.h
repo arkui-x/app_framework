@@ -51,6 +51,9 @@ public:
     bool CreateSyncObjects();
     VkSemaphore GetImageAvailableSemaphore(size_t frameIndex) const;
     VkSemaphore GetRenderFinishedSemaphore(size_t frameIndex) const;
+    // Enables the one-shot render-thread CA commit in Cleanup() (page main window surfaces
+    // only). See the matching gate in RSRenderPipelineClient::CreateNodeAndSurface.
+    void SetTeardownFlushEnabled(bool enabled) { teardownFlushEnabled_ = enabled; }
     void SetPendingSize(int32_t width, int32_t height);
     void GetPendingSize(int32_t* width, int32_t* height) const;
 
@@ -96,6 +99,11 @@ private:
     std::shared_ptr<std::atomic<uint64_t>> presentDispatchGeneration_ =
         std::make_shared<std::atomic<uint64_t>>(0);
     std::mutex swapchainRecreateMutex_;
+    // Page main window surfaces only: perform one [CATransaction flush] on the render thread
+    // in Cleanup() to complete the exiting page's stuck last-frame presentation (device A/B:
+    // +1 drawable/IOSurface per page exit without it; see Cleanup()). One-shot.
+    bool teardownFlushEnabled_ = false;
+    bool teardownFlushDone_ = false;
     int32_t pendingWidth_ = 0;
     int32_t pendingHeight_ = 0;
 };

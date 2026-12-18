@@ -620,6 +620,25 @@ void RSSurfaceSwapChain::Cleanup()
     swapchainImages_.clear();
     swapchainFormat_ = VK_FORMAT_UNDEFINED;
     swapChainExtent_ = {};
+
+    // Teardown CA commit (page main window surfaces only, gated at creation by the surface
+    // node name; sub/self-drawn surfaces never enable it). Device A/B (12-01, 12-18 heap
+    // diff): the exiting page's LAST presented frame stays in-flight — its drawable and
+    // IOSurface (~10.5MB) are pinned by the CAImageQueue until a CA commit cycle completes
+    // the presentation. The old per-frame render-thread flush provided that commit (but
+    // ran UIKit's layout callbacks off-main — the voice-input crash); the teardown-time
+    // main-side pumps above do not complete it. ONE commit here, on the render thread this
+    // surface presented from, releases the stuck frame. The crash window is one commit per
+    // page exit (after the 150ms main-side teardown pumps, keyboard layout has settled),
+    // not one per frame.
+    if (teardownFlushEnabled_ && !teardownFlushDone_) {
+        teardownFlushDone_ = true;
+        static std::atomic<bool> teardownFlushLogged { false };
+        if (!teardownFlushLogged.exchange(true, std::memory_order_relaxed)) {
+            ROSEN_LOGI("RSSurfaceSwapChain::Cleanup: teardown CA flush (ca-flush-v4b)");
+        }
+        [CATransaction flush];
+    }
 }
 
 VkResult RSSurfaceSwapChain::AcquireNextImage(uint64_t timeout, VkSemaphore semaphore, uint32_t* imageIndex)
