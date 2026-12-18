@@ -133,18 +133,6 @@ bool RSMarshallingHelper::Unmarshalling(Parcel& parcel, Drawing::Matrix& val)
     return {};
 }
 
-// Drawing::ColorMatrix
-bool RSMarshallingHelper::Marshalling(Parcel& parcel, const Drawing::ColorMatrix& val)
-{
-    return {};
-}
-
-bool RSMarshallingHelper::Unmarshalling(Parcel& parcel, Drawing::ColorMatrix& val)
-{
-    return {};
-}
-
-
 bool RSMarshallingHelper::Marshalling(Parcel& parcel, const std::shared_ptr<RSLinearGradientBlurPara>& val)
 {
     return {};
@@ -560,8 +548,7 @@ MARSHALLING_AND_UNMARSHALLING(RSRenderAnimatableProperty)
     EXPLICIT_INSTANTIATION(TEMPLATE, RRectT<float>)                                      \
     EXPLICIT_INSTANTIATION(TEMPLATE, std::shared_ptr<Drawing::DrawCmdList>)              \
     EXPLICIT_INSTANTIATION(TEMPLATE, Drawing::Matrix)                                    \
-    EXPLICIT_INSTANTIATION(TEMPLATE, AtlasInfo)                                          \
-    EXPLICIT_INSTANTIATION(TEMPLATE, Drawing::ColorMatrix)
+    EXPLICIT_INSTANTIATION(TEMPLATE, AtlasInfo)
 
 BATCH_EXPLICIT_INSTANTIATION(RSRenderProperty)
 
@@ -618,11 +605,6 @@ pid_t RSMarshallingHelper::GetCallingPid()
 }
 
 bool RSMarshallingHelper::Marshalling(Parcel& parcel, const std::shared_ptr<RSRenderPropertyBase>& val)
-{
-    return true;
-}
-
-bool RSMarshallingHelper::CheckReadPosition(Parcel& parcel)
 {
     return true;
 }
