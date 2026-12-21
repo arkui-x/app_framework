@@ -508,10 +508,18 @@ void RSSurfaceSwapChain::FlushMetalLayerDrawableOnMain(bool isTeardown)
         return;
     }
     // Mid-stream flush (swapchain recreate — the layer stays alive): light flush only.
-    // Never clear contents on a layer that keeps rendering. iOS 18: {1,1} on main with
-    // zero-budget drains; iOS 17 and below: render-thread {1,1} that is overwritten by
-    // the real size before CA ever sees it (it must stay uncommitted).
+    // Never clear contents on a layer that keeps rendering. iOS 18+: {1,1} on main with
+    // zero-budget drains — the pumps work around the iOS 18 Metal regression (drawables
+    // are not recycled without main-runloop servicing; device-verified since 9-02).
+    // iOS 17 and below: intentionally nothing — that regression does not exist there,
+    // and MoltenVK already covers both jobs of this reset: destroying the old swapchain
+    // forces completion of outstanding presentations by resizing the layer
+    // (MVKSwapchain::forceUnpresentedImageCompletion), and the next vkCreateSwapchainKHR
+    // restores the real drawableSize on the main thread (MVKSwapchain::initCAMetalLayer).
+    // An extra {1,1} from here would be redundant work at best, and a committed 1x1
+    // window between a failed recreate and its retry at worst.
     if (@available(iOS 18, *)) {
+        ROSEN_LOGI("RSSurfaceSwapChain::FlushMetalLayerDrawableOnMain: recreate (light) on main");
         bool success = RunMetalLayerMutationOnMain(mainDispatchGeneration_, [layer]() {
             layer.drawableSize = CGSizeMake(1, 1);
             for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -522,9 +530,7 @@ void RSSurfaceSwapChain::FlushMetalLayerDrawableOnMain(bool isTeardown)
         if (!success) {
             ROSEN_LOGW("FlushMetalLayerDrawableOnMain: failed to flush on main thread (recreate)");
         }
-        return;
     }
-    layer.drawableSize = CGSizeMake(1, 1);
 }
 
 void RSSurfaceSwapChain::SetLayerDrawableSizeOnMain(int32_t width, int32_t height)
@@ -583,10 +589,9 @@ void RSSurfaceSwapChain::Cleanup()
 {
     // Cancel any of our tasks still queued on the main queue BEFORE touching Vulkan state:
     // after this object is destroyed, a late CreateImpl/layer mutation would be use-after-free.
-    // Blocks read the generations through the shared counters, so they skip safely; the present
-    // done-callback likewise only holds shared state. Both counters must be bumped: presents
-    // deliberately use their own so a layer-mutation timeout cannot discard them, but Cleanup
-    // invalidates everything.
+    // Blocks read the generations through the shared counters, so they skip safely. Both
+    // counters must be bumped: presents deliberately use their own so a layer-mutation
+    // timeout cannot discard them, but Cleanup invalidates everything.
     mainDispatchGeneration_->fetch_add(1, std::memory_order_relaxed);
     presentDispatchGeneration_->fetch_add(1, std::memory_order_relaxed);
 
@@ -598,8 +603,7 @@ void RSSurfaceSwapChain::Cleanup()
     }
     // Teardown flush: force completion of presentations stuck on the iOS 18 Metal regression
     // while the layer is still attached, with a real runloop budget (see implementation).
-    ROSEN_LOGI("RSSurfaceSwapChain::Cleanup: teardown flush, pendingPresents=%{public}d, swapchain=%{public}s",
-        pendingPresentsOnMain_->load(std::memory_order_acquire),
+    ROSEN_LOGI("RSSurfaceSwapChain::Cleanup: teardown flush, swapchain=%{public}s",
         swapchain_ != VK_NULL_HANDLE ? "live" : "null");
     FlushMetalLayerDrawableOnMain(true);
     CleanupSyncObjects();
@@ -616,6 +620,25 @@ void RSSurfaceSwapChain::Cleanup()
     swapchainImages_.clear();
     swapchainFormat_ = VK_FORMAT_UNDEFINED;
     swapChainExtent_ = {};
+
+    // Teardown CA commit (page main window surfaces only, gated at creation by the surface
+    // node name; sub/self-drawn surfaces never enable it). Device A/B (12-01, 12-18 heap
+    // diff): the exiting page's LAST presented frame stays in-flight — its drawable and
+    // IOSurface (~10.5MB) are pinned by the CAImageQueue until a CA commit cycle completes
+    // the presentation. The old per-frame render-thread flush provided that commit (but
+    // ran UIKit's layout callbacks off-main — the voice-input crash); the teardown-time
+    // main-side pumps above do not complete it. ONE commit here, on the render thread this
+    // surface presented from, releases the stuck frame. The crash window is one commit per
+    // page exit (after the 150ms main-side teardown pumps, keyboard layout has settled),
+    // not one per frame.
+    if (teardownFlushEnabled_ && !teardownFlushDone_) {
+        teardownFlushDone_ = true;
+        static std::atomic<bool> teardownFlushLogged { false };
+        if (!teardownFlushLogged.exchange(true, std::memory_order_relaxed)) {
+            ROSEN_LOGI("RSSurfaceSwapChain::Cleanup: teardown CA flush (ca-flush-v4b)");
+        }
+        [CATransaction flush];
+    }
 }
 
 VkResult RSSurfaceSwapChain::AcquireNextImage(uint64_t timeout, VkSemaphore semaphore, uint32_t* imageIndex)
@@ -639,32 +662,54 @@ VkResult RSSurfaceSwapChain::Present(VkQueue queue, uint32_t imageIndex, VkSemap
     if (swapchain_ == VK_NULL_HANDLE) {
         return VK_ERROR_INITIALIZATION_FAILED;
     }
-    // Track queued presents: while one has not run on main yet, its drawable is still held and
-    // the caller must not acquire more images (pool starvation) or recreate (destroys a healthy
-    // swapchain while main is busy). Only counted when actually dispatched: on the main thread
-    // the work runs inline, so no queued block will ever fire the done-callback.
     const bool calledFromMainThread = pthread_main_np() != 0;
     // Present runs directly on this (render) thread: [MTLDrawable present] is
     // thread-safe, so the render thread never waits on the main queue to present;
     // a busy main thread only delays drawable recycling, which the 3-image pool
     // absorbs.
     if (!calledFromMainThread) {
-        // Runs synchronously here — no queued block, so pendingPresentsOnMain_ stays
-        // untouched (it only tracks presents still waiting for the main queue).
+        // NO [CATransaction flush] here. The present creates no CA state on this
+        // thread: the CAMetalLayer presents asynchronously (presentsWithTransaction
+        // is never enabled) and PresentImpl only submits vkQueuePresentKHR — on
+        // iOS 18+ MoltenVK even hops the CA-side calls (nextDrawable / present /
+        // drawable release) to the main thread, whose runloop commits them. A
+        // background [CATransaction flush] instead runs CA's global layout pass
+        // (layout_and_display_if_needed) on the render thread: any UIKit window
+        // with pending layout — e.g. the keyboard's UITextEffectsWindow during
+        // third-party voice input — then executes Auto Layout off the main thread
+        // and aborts with NSInternalInconsistencyException.
+        static std::atomic<bool> offMainPresentLogged { false };
+        if (!offMainPresentLogged.exchange(true, std::memory_order_relaxed)) {
+            ROSEN_LOGI("RSSurfaceSwapChain::Present: off-main present active, no CATransaction flush");
+        }
         const VkResult presentResult = PresentImpl(queue, imageIndex, waitSemaphore);
-        // Flush this thread's implicit CA transaction: an off-main present rides a
-        // thread-local transaction that only a flush on this very thread commits.
-        [CATransaction flush];
+        // Queue a coalesced [CATransaction flush] on the MAIN thread. Device A/B
+        // (9-02 and 12-01) shows drawable/layer recycling on iOS 18 requires an
+        // explicit CA commit per frame: the old render-thread flush provided it —
+        // but committed off-main, running UIKit's layout callbacks on the render
+        // thread (the voice-input crash) — while MoltenVK's zero-budget runloop
+        // drain after present does not guarantee one. Committing on the main
+        // thread keeps the UIKit layout contract; the flag coalesces, so the main
+        // queue sees at most one (typically empty, microsecond-level) flush per
+        // frame even with multiple surfaces at full frame rate.
+        static std::atomic<bool> mainFlushQueued { false };
+        if (presentResult == VK_SUCCESS && !mainFlushQueued.exchange(true, std::memory_order_relaxed)) {
+            // Fingerprint anchor (ca-flush-v3): searchable in the SDK binary (strings) and
+            // at runtime (syslog) to confirm this build carries the main-thread CA commit
+            // fix, distinguishing it from the earlier v2 builds without the anchor.
+            static std::atomic<bool> mainFlushLogged { false };
+            if (!mainFlushLogged.exchange(true, std::memory_order_relaxed)) {
+                ROSEN_LOGI("RSSurfaceSwapChain::Present: coalesced main-thread CATransaction flush armed (ca-flush-v3)");
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [CATransaction flush];
+                mainFlushQueued.store(false, std::memory_order_relaxed);
+            });
+        }
         return presentResult;
     }
-    if (!calledFromMainThread) {
-        pendingPresentsOnMain_->fetch_add(1, std::memory_order_relaxed);
-    }
-    // The done-callback below runs whenever the queued block finally executes — including the
-    // generation-mismatch skip after Cleanup bumped the counters, i.e. potentially AFTER this
-    // object was destroyed (the teardown flush can itself time out on a busy main thread). It
-    // must therefore capture only shared state; capturing `this` here was a use-after-free.
-    const std::shared_ptr<std::atomic<int32_t>> pendingPresents = pendingPresentsOnMain_;
+    // Rare main-thread callers run inline below; main-thread CA state is committed
+    // by the main runloop as usual.
     return RunPresentOnMain(presentDispatchGeneration_,
         [this, currentGeneration, queue, imageIndex, waitSemaphore]() {
         // Check if swapchain was recreated while we were waiting for main queue.
@@ -673,12 +718,7 @@ VkResult RSSurfaceSwapChain::Present(VkQueue queue, uint32_t imageIndex, VkSemap
             return VK_ERROR_OUT_OF_DATE_KHR;
         }
         return PresentImpl(queue, imageIndex, waitSemaphore);
-    },
-        [pendingPresents, calledFromMainThread]() {
-            if (!calledFromMainThread) {
-                pendingPresents->fetch_sub(1, std::memory_order_relaxed);
-            }
-        });
+    });
 }
 
 VkResult RSSurfaceSwapChain::PresentImpl(VkQueue queue, uint32_t imageIndex, VkSemaphore waitSemaphore)
