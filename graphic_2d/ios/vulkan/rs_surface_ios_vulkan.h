@@ -31,7 +31,10 @@ namespace OHOS {
 namespace Rosen {
 class RSSurfaceIOSVulkan : public RSSurface {
 public:
-    explicit RSSurfaceIOSVulkan(void* metalLayer);
+    // teardownFlush: enables the render-thread CA commit at swapchain teardown — used ONLY
+    // for page main window surfaces (see RSRenderPipelineClient::CreateNodeAndSurface) to
+    // complete the exiting page's stuck last-frame drawable/IOSurface.
+    explicit RSSurfaceIOSVulkan(void* metalLayer, bool teardownFlush = false);
     ~RSSurfaceIOSVulkan() override;
 
     bool IsValid() const override;

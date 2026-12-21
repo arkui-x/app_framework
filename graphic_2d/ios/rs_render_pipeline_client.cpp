@@ -161,7 +161,13 @@ std::shared_ptr<RSSurface> RSRenderPipelineClient::CreateNodeAndSurface(const RS
 {
 #if defined(RS_ENABLE_VK)
     if (RSSystemProperties::IsUseVulkan()) {
-        return std::make_shared<RSSurfaceIOSVulkan>(static_cast<void*>(config.additionalData));
+        // Only page main windows (surface name "arkui-x_surface", set by Window::CreateSurfaceNode
+        // in arkui_for_ios) get the teardown CA commit enabled. Sub windows
+        // ("arkui-x_surface_sub") and self-drawn surfaces (web/xcomponent have their own names)
+        // are excluded — a render-thread CA commit is a UIKit crash risk when keyboard windows
+        // have pending layout, so it fires only once per exiting page main surface.
+        return std::make_shared<RSSurfaceIOSVulkan>(static_cast<void*>(config.additionalData),
+            config.name == "arkui-x_surface");
     }
 #endif
     return std::make_shared<RSSurfaceGPU>(static_cast<void*>(config.additionalData));
