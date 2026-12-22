@@ -96,6 +96,7 @@ constexpr char WEB_EVENT_ONWILLSCROLLSTART[] = "onWillScrollStart";
 constexpr char WEB_EVENT_ONSCROLLSTART[] = "onScrollStart";
 constexpr char WEB_EVENT_ONSCROLLEND[] = "onScrollEnd";
 constexpr char WEB_EVENT_SCROLL[] = "onScroll";
+constexpr char WEB_EVENT_SCROLLGEOMETRY[] = "onScrollGeometry";
 constexpr char WEB_EVENT_SCALECHANGE[] = "onScaleChange";
 constexpr char WEB_EVENT_JS_INVOKE_METHOD[] = "onJSInvokeMethod";
 constexpr char WEB_EVENT_ON_BEFORE_UNLOAD[] = "onBeforeUnload";
@@ -1541,6 +1542,13 @@ void WebDelegateCross::RegisterWebObjectEvent()
             }
         });
     WebObjectEventManager::GetInstance().RegisterObjectEvent(
+        MakeEventHash(WEB_EVENT_SCROLLGEOMETRY), [weak = WeakClaim(this)](const std::string& param, void* object) {
+            auto delegate = weak.Upgrade();
+            if (delegate) {
+                delegate->OnScrollGeometry(object);
+            }
+        });
+    WebObjectEventManager::GetInstance().RegisterObjectEvent(
         MakeEventHash(WEB_EVENT_ONWILLSCROLLSTART), [weak = WeakClaim(this)](const std::string& param, void* object) {
             auto delegate = weak.Upgrade();
             if (delegate) {
@@ -2040,13 +2048,18 @@ void WebDelegateCross::OnScroll(void* object)
     auto contentHeight = webScrollOffset->GetContentHeight();
     auto frameWidth = webScrollOffset->GetFrameWidth();
     auto frameHeight = webScrollOffset->GetFrameHeight();
+    // Read when the report is received, not when the task runs: see OnScrollGeometry.
+    auto generation = scrollGeometryGeneration_.load();
     context->GetTaskExecutor()->PostTask(
-        [weak = WeakClaim(this), offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight]() {
+        [weak = WeakClaim(this), offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight,
+            generation]() {
             auto delegate = weak.Upgrade();
             CHECK_NULL_VOID(delegate);
             auto webPattern = delegate->webPattern_.Upgrade();
             CHECK_NULL_VOID(webPattern);
-            webPattern->OnScroll(offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight);
+            // The geometry of this report may have been overtaken by a geometry report that was applied directly.
+            webPattern->OnScroll(offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight,
+                generation == delegate->scrollGeometryGeneration_.load());
             auto webEventHub = webPattern->GetWebEventHub();
             CHECK_NULL_VOID(webEventHub);
             auto propOnScroll = webEventHub->GetOnScrollEvent();
@@ -2055,6 +2068,57 @@ void WebDelegateCross::OnScroll(void* object)
             propOnScroll(eventParam);
         },
         TaskExecutor::TaskType::JS, "ArkUIWebScrollEvent");
+}
+
+void WebDelegateCross::OnScrollGeometry(void* object)
+{
+    CHECK_NULL_VOID(object);
+    ContainerScope scope(instanceId_);
+    auto context = context_.Upgrade();
+    CHECK_NULL_VOID(context);
+    auto webScrollOffset = AceType::MakeRefPtr<WebOffsetImpl>(object);
+    CHECK_NULL_VOID(webScrollOffset);
+    auto offsetX = webScrollOffset->GetX();
+    auto offsetY = webScrollOffset->GetY();
+    auto contentWidth = webScrollOffset->GetContentWidth();
+    auto contentHeight = webScrollOffset->GetContentHeight();
+    auto frameWidth = webScrollOffset->GetFrameWidth();
+    auto frameHeight = webScrollOffset->GetFrameHeight();
+    auto taskExecutor = context->GetTaskExecutor();
+    CHECK_NULL_VOID(taskExecutor);
+    // The platform reports the geometry before it hands the touch-down event of the gesture to the engine. Touch
+    // events are dispatched with a higher priority than JS tasks, so a posted task could run after the first touch
+    // move of the gesture. Apply the report directly when already on the JS thread.
+    const bool onJsThread = taskExecutor->WillRunOnCurrentThread(TaskExecutor::TaskType::JS);
+    if (onJsThread) {
+        // Reports that were received earlier may still be queued, and their tasks run after this one. They must not
+        // write their older geometry over it, see OnScroll and the task below.
+        ++scrollGeometryGeneration_;
+    }
+    // Read when the report is received, not when the task runs.
+    auto generation = scrollGeometryGeneration_.load();
+    auto task = [weak = WeakClaim(this), offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight,
+                    generation]() {
+        auto delegate = weak.Upgrade();
+        CHECK_NULL_VOID(delegate);
+        auto webPattern = delegate->webPattern_.Upgrade();
+        CHECK_NULL_VOID(webPattern);
+        // A geometry report that was received after this one has been applied directly in the meantime. Applying
+        // this one now would write the older geometry over the newer one.
+        if (generation != delegate->scrollGeometryGeneration_.load()) {
+            return;
+        }
+        webPattern->OnScrollGeometry(offsetX, offsetY, contentWidth, contentHeight, frameWidth, frameHeight);
+    };
+    if (onJsThread) {
+        task();
+    } else {
+        // A posted report keeps its place in the queue, after the reports received before it. It runs after the touch
+        // events dispatched in the meantime, which are decided from the geometry reported before it. The adapters
+        // report on the main thread, which is also the JS thread, so this should not happen.
+        TAG_LOGW(AceLogTag::ACE_WEB, "scroll geometry is reported from another thread than the JS thread");
+        taskExecutor->PostTask(std::move(task), TaskExecutor::TaskType::JS, "ArkUIWebScrollGeometryEvent");
+    }
 }
 
 void WebDelegateCross::OnScrollWillStart(void* object)

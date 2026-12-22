@@ -1707,17 +1707,26 @@ void WebPattern::OnScrollStart(float x, float y)
     OnScrollStartRecursive(0.0);
 }
 
-void WebPattern::OnScroll(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight)
+void WebPattern::UpdateScrollContext(float currentX, float currentY, float cWidth, float cHeight, float fWidth,
+    float fHeight, float prevX, float prevY)
+{
+    bool minX = LessOrEqual(currentX, 0.0) && expectedScrollAxis_ == Axis::HORIZONTAL;
+    bool maxX = GreatOrEqual(currentX + fWidth, cWidth) && expectedScrollAxis_ == Axis::HORIZONTAL;
+    bool minY = LessOrEqual(currentY, 0.0) && expectedScrollAxis_ == Axis::VERTICAL;
+    bool maxY = GreatOrEqual(currentY + fHeight, cHeight) && expectedScrollAxis_ == Axis::VERTICAL;
+    directionCtx_.Set(minX, maxX, minY, maxY, currentX, currentY, prevX, prevY, cWidth, cHeight, fWidth, fHeight);
+}
+
+void WebPattern::OnScroll(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight,
+    bool updateGeometry)
 {
     float dx = ((LessOrEqual(currentX, 0.0) && currentX > prevX_) ||
     (GreatOrEqual(currentX + fWidth, cWidth) && currentX < prevX_)) ? currentX - prevX_ : prevX_ - currentX;
     float dy = ((LessOrEqual(currentY, 0.0) && currentY > prevY_) ||
     (GreatOrEqual(currentY + fHeight, cHeight) && currentY < prevY_)) ? currentY - prevY_ : prevY_ - currentY;
-    bool minX = LessOrEqual(currentX, 0.0) && expectedScrollAxis_ == Axis::HORIZONTAL;
-    bool maxX = GreatOrEqual(currentX + fWidth, cWidth) && expectedScrollAxis_ == Axis::HORIZONTAL;
-    bool minY = LessOrEqual(currentY, 0.0) && expectedScrollAxis_ == Axis::VERTICAL;
-    bool maxY = GreatOrEqual(currentY + fHeight, cHeight) && expectedScrollAxis_ == Axis::VERTICAL;
-    directionCtx_.Set(minX, maxX, minY, maxY, currentX, currentY, prevX_, prevY_, cWidth, cHeight, fWidth, fHeight);
+    if (updateGeometry) {
+        UpdateScrollContext(currentX, currentY, cWidth, cHeight, fWidth, fHeight, prevX_, prevY_);
+    }
     direction_ = GetScrollDirection(dx, dy);
     SetDirectionMode();
     prevX_ = currentX;
@@ -1725,6 +1734,16 @@ void WebPattern::OnScroll(float currentX, float currentY, float cWidth, float cH
 #if defined(IOS_PLATFORM)
     HandleIOSNestedScroll(dx, dy, directionCtx_);
 #endif
+}
+
+void WebPattern::OnScrollGeometry(float currentX, float currentY, float cWidth, float cHeight, float fWidth,
+    float fHeight)
+{
+    // Only the geometry is refreshed. prevX_/prevY_ stay as they are because they are the reference position for
+    // the delta of the next scroll event, and direction_ and mode_ keep describing the last scroll event. The
+    // position before the last scroll event stays in the cache as well.
+    UpdateScrollContext(currentX, currentY, cWidth, cHeight, fWidth, fHeight, directionCtx_.prevX,
+        directionCtx_.prevY);
 }
 
 void WebPattern::HandleIOSSwiperNestedScroll(float dx, float dy)
