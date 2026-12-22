@@ -661,7 +661,13 @@ public:
     {
         return axis_;
     }
-    void OnScroll(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight);
+    // updateGeometry is false for a scroll report whose geometry is older than the geometry reported last, see
+    // OnScrollGeometry. The report is still the last scroll event for everything but the cached geometry.
+    void OnScroll(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight,
+        bool updateGeometry = true);
+    // Refreshes the scroll geometry cached for the nested scroll checks. It is reported by the platform when a
+    // touch sequence starts and is not a scroll event, so no user callback is triggered.
+    void OnScrollGeometry(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight);
     void OnScrollWillStart(float x, float y);
     void OnScrollStart(float x, float y);
     bool OnNestedScroll(float x, float y, float xVelocity, float yVelocity, bool isAvailable);
@@ -972,6 +978,9 @@ private:
 
     ScrollDirection GetScrollDirection(float dx, float dy);
     bool IsScrollReachEdge(const ScrollDirection& direction, bool isMinX, bool isMaxX, bool isMinY, bool isMaxY);
+    // prevX and prevY is the position that goes into the cache as the one before currentX and currentY.
+    void UpdateScrollContext(float currentX, float currentY, float cWidth, float cHeight, float fWidth, float fHeight,
+        float prevX, float prevY);
 
     void CalcScrollParamsAndBorder(
         const TouchInfo& touchPoint, float& dx, float& dy, float& scrollOffset, bool& isAtBorder);
